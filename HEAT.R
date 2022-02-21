@@ -5,16 +5,14 @@ ipak <- function(pkg){
     install.packages(new.pkg, dependencies = TRUE)
   sapply(pkg, require, character.only = TRUE)
 }
-packages <- c("sf", "data.table", "tidyverse", "ggplot2", "ggmap", "mapview")
+packages <- c("sf", "data.table", "tidyverse", "readxl" ,"ggplot2", "ggmap", "mapview", "httr")
 ipak(packages)
 
-# Define paths
-inputPath <- "Input"
-outputPath <- "Output"
-
-# Define assessment period - Uncomment the period you want to run the assessment for!
-assessmentPeriod <- "2011-2016"
+# Define paths and assessment period
 assessmentPeriod <- "2016-2021"
+inputPath <- file.path("Input", assessmentPeriod)
+outputPath <- file.path("Output", assessmentPeriod)
+
 
 # Create paths
 dir.create(inputPath, showWarnings = FALSE, recursive = TRUE)
@@ -31,31 +29,34 @@ download.file.unzip.maybe <- function(url, refetch = FALSE, path = ".") {
   }
 }
 
-if (assessmentPeriod == "2011-2016"){
-  # Assessment Period 2011-2016
-  urls <- c("https://www.dropbox.com/s/poruz8srxfqiflm/AssessmentUnits.zip?dl=1",
-          "https://www.dropbox.com/s/05mjl0haig72wrj/Indicators.csv?dl=1",
-          "https://www.dropbox.com/s/uikixp822dq3u92/IndicatorUnits.csv?dl=1",
-          "https://www.dropbox.com/s/lbo4d24lauyz6gn/UnitGridSize.csv?dl=1",
-          "https://www.dropbox.com/s/xqlqhypxbz7mm0c/StationSamplesICE.txt.gz?dl=1",
-          "https://www.dropbox.com/s/66rkujevbkvic2q/StationSamplesCTD.txt.gz?dl=1")
-} else {
-  # Assessment Period 2016-2021
-  urls <- c("https://www.dropbox.com/s/4jbqffm2nstma9v/AssessmentUnits.zip?dl=1",
-            "https://www.dropbox.com/s/s5pzd8cvksfffgn/Indicators.csv?dl=1",
-            "https://www.dropbox.com/s/28wr662sz6jxjox/IndicatorUnits.csv?dl=1",
-            "https://www.dropbox.com/s/cs4boo7247p6e13/UnitGridSize.csv?dl=1",
-            "https://www.dropbox.com/s/vp04vrl2gk5vxx1/StationSamplesICE.txt.gz?dl=1",
-            "https://www.dropbox.com/s/89i1w79lmlab425/StationSamplesCTD.txt.gz?dl=1")
+urls <- c()
+unitsFile <- file.path(inputPath, "")
+configurationFile <- file.path(inputPath, "")
+stationSamplesBOTFile <- file.path(inputPath, "")
+stationSamplesCTDFile <- file.path(inputPath, "")
+
+if(assessmentPeriod == "2011-2016"){
+  urls <- c("https://www.dropbox.com/s/rub2x8k4d2qy8cu/AssessmentUnits.zip?dl=1",
+            "https://www.dropbox.com/s/nzcllbb1vf7plvq/Configuration2011-2016.xlsx?dl=1",
+            "https://www.dropbox.com/s/3eqvdr9b95oo4iw/StationSamplesBOT2011-2016.txt.gz?dl=1",
+            "https://www.dropbox.com/s/ttccw0dc2yfj6ar/StationSamplesCTD2011-2016.txt.gz?dl=1")
+  unitsFile <- file.path(inputPath, "AssessmentUnits.shp")
+  configurationFile <- file.path(inputPath, "Configuration2011-2016.xlsx")
+  stationSamplesBOTFile <- file.path(inputPath, "StationSamplesBOT2011-2016.txt.gz")
+  stationSamplesCTDFile <- file.path(inputPath, "StationSamplesCTD2011-2016.txt.gz")
+} else if (assessmentPeriod == "2016-2021") {
+  urls <- c("https://www.dropbox.com/s/rub2x8k4d2qy8cu/AssessmentUnits.zip?dl=1",
+            "https://www.dropbox.com/s/0gzg3om1lblmqcf/Configuration2016-2021.xlsx?dl=1",
+            "https://www.dropbox.com/s/i20493v350ciwht/StationSamplesBOT2016-2021.txt.gz?dl=1",
+            "https://www.dropbox.com/s/qjxe31g5cog75ue/StationSamplesCTD2016-2021.txt.gz?dl=1")
+  unitsFile <- file.path(inputPath, "AssessmentUnits.shp")
+  configurationFile <- file.path(inputPath, "Configuration2016-2021.xlsx")
+  stationSamplesBOTFile <- file.path(inputPath, "StationSamplesBOT2016-2021.txt.gz")
+  stationSamplesCTDFile <- file.path(inputPath, "StationSamplesCTD2016-2021.txt.gz")
 }
 
 files <- sapply(urls, download.file.unzip.maybe, path = inputPath)
 
-unitsFile <- file.path(inputPath, paste0("AssessmentUnits.shp"))
-indicatorsFile <- file.path(inputPath, "Indicators.csv")
-indicatorUnitsFile <- file.path(inputPath, "IndicatorUnits.csv")
-unitGridSizeFile <- file.path(inputPath, "UnitGridSize.csv")
-stationSamplesICEFile <- file.path(inputPath, "StationSamplesICE.txt.gz")
 
 # Assessment Units + Grid Units-------------------------------------------------
 
@@ -83,9 +84,10 @@ units <- unitsFile %>%
 
 # Include stations from position 55.86667+-0.01667 12.75+-0.01667 which will include:
 # the Danish station KBH/DMU 431 and the Swedish station Wlandskrona into assessment unit 3/SEA-003
-units[3,] <- st_union(
-  units[3,], 
-  st_as_sfc("POLYGON((12.73333 55.85,12.73333 55.88334,12.76667 55.88334,12.76667 55.85,12.73333 55.85))", crs = 4326)
+st_geometry(units[3,]) <- st_union(
+  st_geometry(units[3,]), 
+  st_as_sfc("POLYGON((12.73333 55.85,12.73333 55.88334,12.76667 55.88334,12.76667 55.85,12.73333 55.85))", crs = 4326) %>% 
+    st_transform(3035)
 )
 
 # Identify invalid geometries
@@ -127,7 +129,7 @@ make_gridunits <- function(units, gridSize) {
 }
 
 # create grid units of different sizes, based on Unit Grid Size per subbasin
-unitGridSize <- fread(input = unitGridSizeFile) %>% 
+unitGridSize <- as.data.table(read_excel(configurationFile, sheet = "UnitGridSize")) %>% 
   setkey(UnitID)
 
 gridunits <- list(10000, 30000, 60000) %>%
@@ -152,8 +154,8 @@ gridunits <- list(10000, 30000, 60000) %>%
 
 # Read stationSamples ----------------------------------------------------------
 
-stationSamples <- fread(
-  input = stationSamplesICEFile, 
+stationSamples0 <- fread(
+  input = stationSamplesBOTFile, 
   sep = "\t", 
   na.strings = "NULL", 
   stringsAsFactors = FALSE, 
@@ -166,7 +168,7 @@ stationSamples <- fread(
 # stationSamples[, .N, .(ID, Cruise, StationNumber, Year, Month, Day, Hour, Minute, Latitude..degrees_north., Longitude..degrees_east.)]
 
 
-stationSamples <- stationSamples %>% 
+stationSamples <- stationSamples0 %>% 
   # make stations spatial keeping original latitude/longitude
   st_as_sf(
     coords = c("Longitude..degrees_east.", "Latitude..degrees_north."), 
@@ -190,9 +192,9 @@ stationSamples <- stationSamples %>%
 
 
 # Read indicator configs -------------------------------------------------------
-indicators <- fread(input = indicatorsFile) %>% 
-  setkey(IndicatorID) 
-indicatorUnits <- fread(input = indicatorUnitsFile) %>% 
+indicators <- as.data.table(read_excel(configurationFile, sheet = "Indicators")) %>% 
+  setkey(IndicatorID)
+indicatorUnits <- as.data.table(read_excel(configurationFile, sheet = "IndicatorUnits")) %>% 
   setkey(IndicatorID, UnitID)
 
 # initialize lists to hold
@@ -216,7 +218,7 @@ for(i in 1:nrow(indicators)){
   response <- indicators[i, Response]
 
   # Copy data, create period and indicator
-  # data.table synatx is fast here
+  # data.table here is much faster than tidyverse
   wk <- as.data.table(stationSamples)  
 
   wk[, Period := ifelse(month.min > month.max & Month >= month.min, Year + 1, Year)]
@@ -284,7 +286,6 @@ for(i in 1:nrow(indicators)){
 # Combine station and annual indicator results
 wk1 <- rbindlist(wk1list)
 wk2 <- rbindlist(wk2list)
-
 
 # Loop indicators Part 2: Config and Stats -----------------------------------------------
 
