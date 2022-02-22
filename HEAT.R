@@ -199,7 +199,6 @@ indicatorUnits <- as.data.table(read_excel(configurationFile, sheet = "Indicator
 
 # initialize lists to hold
 # station (1) and annual (2) means for all indicators
-wk1list = list()
 wk2list = list()
 
 
@@ -278,22 +277,78 @@ for(i in 1:nrow(indicators)){
   
   # Calculate annual mean --> UnitID, Period, ES, SD, N, NM
   wk2 <- wk1[, .(ES = mean(ES), SD = sd(ES), N = .N, NM = uniqueN(Month)), keyby = .(IndicatorID, UnitID, Period)]
-
-  wk1list[[i]] <- wk1
+  
+  wk2 <- left_join(
+    wk2,
+    wk1 %>% 
+      # unit grids, grid areas
+      count(IndicatorID, UnitID, Period, GridID, GridArea) %>% 
+      group_by(IndicatorID, UnitID, Period) %>% 
+      summarize(GridArea = sum(as.numeric(GridArea))) %>% 
+      ungroup(),
+    # join unit areas on grid areas by UnitID
+    by = c("IndicatorID", "UnitID", "Period")
+  )
   wk2list[[i]] <- wk2
 }
 
-# Combine station and annual indicator results
-wk1 <- rbindlist(wk1list)
+# Combine annual indicator results
 wk2 <- rbindlist(wk2list)
 
-# Loop indicators Part 2: Config and Stats -----------------------------------------------
+# Indicators Part 2: Config and Stats -----------------------------------------------
 
+
+# --> will save wk3 as "Annual_Indicator.csv"
 wk3 <- wk2 %>% 
   left_join(indicatorUnits, by = c("IndicatorID", "UnitID")) %>% 
   left_join(indicators, by = "IndicatorID") %>% 
-  
   mutate(
+    # Calculate General Temporal Confidence (GTC) 
+    # Confidence in number of annual observations
+    GTC = case_when(
+      N < GTC_ML ~ 0,
+      N >= GTC_ML & N <= GTC_HM  ~ 50,
+      N > GTC_HM ~ 100
+    ),
+    # number of months potential
+    NMP = ifelse(MonthMin > MonthMax, 12 - MonthMin + 1 + MonthMax, MonthMax - MonthMin + 1),
+    # specific temporal confidence - confidence in number of annual missing months
+    STC = case_when(
+      NMP - NM <= STC_HM ~ 100,
+      NMP - NM > STC_HM & NMP - NM < STC_ML ~ 50,
+      NMP - NM >= STC_ML ~ 0
+    )
+  )
+# Calculate General Spatial Confidence (GSC) - 
+# Confidence in number of annual observations per number of grids 
+# wk3 <- gridunits %>%
+#   st_drop_geometry() %>%
+#   group_by(UnitID) %>%
+#   summarize(NG = as.numeric(sum(GridArea)/mean(GridSize^2))) %>%
+#   left_join(wk3, by = "UnitID") %>%
+#   mutate(
+#     GSC = case_when(
+#       N / NG > GSC_HM, ~ 100,
+#       N / NG <= GSC_HM & N / NG >= GSC_ML ~ 50,
+#       N / NG < GSC_ML ~ 0
+#     )
+#   )
+
+wk3 <- units %>%
+  st_drop_geometry() %>%
+  # Calculate Specific Spatial Confidence (SSC) - 
+  # Confidence in area of sampled grid units as a percentage to the total unit area
+  mutate(UnitArea = as.numeric(UnitArea)) %>%
+  select(UnitID, UnitArea) %>% 
+  left_join(wk3, by = "UnitID") %>% 
+  mutate(
+    SSC = case_when(
+      GridArea/UnitArea * 100 > SSC_HM ~ 100,
+      SSC_HM > GridArea/UnitArea * 100 & GridArea/UnitArea * 100 >= SSC_ML ~ 50,
+      SSC_ML > GridArea/UnitArea * 100 ~ 0
+    )
+  ) %>% 
+  mutate( 
     # standard error
     SE = SD / sqrt(N),
     # 95 % confidence interval
@@ -327,55 +382,11 @@ wk3 <- wk2 %>%
       EQRS < 0.8 & EQRS >= 0.6 ~ "Good",
       EQRS >= 0.8 ~ "High",
     )
-  ) %>% 
-  
-  mutate(
-    # general temporal confidence - confidence in number of annual observations
-    GTC = ifelse(N > GTC_HM, 100, ifelse(N < GTC_ML, 0, 50)),
-    # number of months potential
-    NMP = ifelse(MonthMin > MonthMax, 12 - MonthMin + 1 + MonthMax, MonthMax - MonthMin + 1),
-    # specific temporal confidence - confidence in number of annual missing months
-    STC = ifelse(NMP - NM <= STC_HM, 100, ifelse(NMP - NM >= STC_ML, 0, 50))
-  )
-
-
-# Calculate General Spatial Confidence (GSC) - 
-# Confidence in number of annual observations per number of grids 
-
-
-# Calculate Specific Spatial Confidence (SSC) - 
-# Confidence in area of sampled grid units as a percentage to the total unit area
-
-unit_grd_areas <- left_join(
-  # unit areas
-  units %>% 
-    st_drop_geometry() %>% 
-    mutate(UnitArea = as.numeric(UnitArea)) %>% 
-    select(UnitID, UnitArea),
-  # grid areas
-  wk1 %>% 
-    count(IndicatorID, UnitID, Period, GridID, GridArea) %>% 
-    group_by(IndicatorID, UnitID, Period) %>% 
-    summarize(GridArea = sum(as.numeric(GridArea))) %>% 
-    ungroup(),
-  # join unit areas on grid areas by UnitID
-  by = "UnitID"
-)
-
-# --> will save wk3 as "Annual_Indicator.csv"
-wk3 <- wk3 %>% 
-  left_join(unit_grd_areas, by = c("IndicatorID", "UnitID", "Period")) %>% 
-  mutate(
-    SSC = case_when(
-      GridArea/UnitArea * 100 > SSC_HM ~ 100,
-      SSC_HM > GridArea/UnitArea * 100 & GridArea/UnitArea * 100 >= SSC_ML ~ 50,
-      SSC_ML > GridArea/UnitArea * 100 ~ 0
-    )
   )
 
 
 # Calculate assessment ES --> 
-# UnitID, Period, ES, SD, N, GTC, STC, GSC, SSC
+# UnitID, Period, ES, SD, N, N_OBS, GTC, STC, SSC
 wk4 <- wk3 %>% 
   group_by(IndicatorID, UnitID) %>% 
   summarize(
@@ -397,56 +408,61 @@ wk4 <- wk3 %>%
       rename(NSTC100 = n),
     by = c("IndicatorID", "UnitID")
   ) %>% 
-  mutate(
-    STC = ifelse(!is.na(NSTC100) & NSTC100 >= N/2, 100, STC),
-    TC = (GTC + STC)/2,
-    SC = SSC,
-    C = (TC + SC)/2
-  )
+  # Adjust Specific Spatial Confidence 
+  # if number of years where STC = 100 is at least half of the number of years with measurements
+  mutate(STC = ifelse(!is.na(NSTC100) & NSTC100 >= N/2, 100, STC))
 
 wk5 <- wk4 %>% 
   # combine with indicator and indicator unit configuration tables
   left_join(indicatorUnits, by = c("IndicatorID", "UnitID")) %>% 
-  left_join(indicators, by = "IndicatorID") %>% 
-  # standard error and 95% confidence interval 
-  mutate(
-    SE = SD/sqrt(N),
-    CI = qnorm(0.975) * SE
-  )
+  left_join(indicators, by = "IndicatorID") 
 
 
 #-------------------------------------------------------------------------------
-# Accuracy Confidence Assessment
+# Confidence Assessment
 # ------------------------------------------------------------------------------
 
 # --> will save wk5 as "Assessment_Indicator.csv"
 wk5 <- wk5 %>% 
-  
-  # accuracy confidence levels (ACL)
   mutate(
-    # for non-problem area (NPA) and problem area (PA)
-    ACL_NPA = ifelse(Response == 1, pnorm(ET, ES, SD), pnorm(ES, ET, SD)),
-    ACL_PA = 1 - ACL_NPA,
-    
-    # area class, level, and level class respectively
-    ACLAC = ifelse(ACL_NPA > 0.5, 1, ifelse(ACL_NPA < 0.5, 3, 2)),
-    ACL = ifelse(ACL_NPA > ACL_PA, ACL_NPA, ACL_PA),
-    ACLC = ifelse(ACL > 0.9, 100, ifelse(ACL < 0.7, 0, 50))
+    TC = (GTC + STC)/2,
+    TC_Class = case_when(
+      TC >= 75 ~ "High",
+      TC < 75 & TC >= 50 ~ "Moderate",
+      TC < 50 ~ "Low"
+    ),
+    SC = SSC,
+    SC_Class = case_when(
+      SC >= 75 ~ "High",
+      SC < 75 & SC >= 50 ~ "Moderate",
+      SC < 50 ~ "Low"
+    )
   ) %>% 
   
-  # ACL using number of observations (N_OBS) behind the annual mean...
+  # Standard Error...
   mutate(
-    # standard error
-    SE_OBS = SD / sqrt(N_OBS),
-    
-    # for non-problem area (NPA) and problem area (PA)
-    ACL_NPA_OBS = ifelse(Response == 1, pnorm(ET, ES, SE_OBS), pnorm(ES, ET, SE_OBS)),
-    ACL_PA_OBS = 1 - ACL_NPA_OBS,
-    
-    # area class, level, and level class respectively
-    ACLAC_OBS = ifelse(ACL_NPA_OBS > 0.5, 1, ifelse(ACL_NPA_OBS < 0.5, 3, 2)),
-    ACL_OBS = ifelse(ACL_NPA_OBS > ACL_PA_OBS, ACL_NPA_OBS, ACL_PA_OBS),
-    ACLC_OBS = ifelse(ACL_OBS > 0.9, 100, ifelse(ACL_OBS < 0.7, 0, 50))
+    # using number of years in the assessment period and the associated standard deviation
+    # SE = SD / sqrt(N),
+    # using number of observations behind the annual mean 
+    # to be used in Accuracy Confidence Calculation!!!
+    AC_SE = SD / sqrt(N_OBS)
+  ) %>%
+  
+  # Accuracy confidence
+  mutate(
+    # non-problem area (NPA) and problem area (PA)
+    # AC_NPA = ifelse(Response == 1, pnorm(ET, ES, SD), pnorm(ES, ET, SD)),
+    AC_NPA = ifelse(Response == 1, pnorm(ET, ES, AC_SE), pnorm(ES, ET, AC_SE)),
+    AC_PA = 1 - AC_NPA,
+    AC = ifelse(AC_NPA > AC_PA, AC_NPA, AC_PA),
+    ACC = ifelse(AC > 0.9, 100, ifelse(AC < 0.7, 0, 50)),
+    ACC_Class = ifelse(ACC >= 75, "High", ifelse(ACC >= 50, "Moderate", "Low"))
+  ) %>% 
+  
+  # Overall Confidence
+  mutate(
+    C = (TC + SC + ACC) / 3,
+    C_Class = ifelse(C >= 75, "High", ifelse(C >= 50, "Moderate", "Low"))
   ) %>% 
   
   
@@ -520,7 +536,7 @@ wk6 <- wk5 %>%
 wk7 <- pivot_wider(
   wk6,
   names_from = CriteriaID, 
-  values_from = c( N,ER,EQR, EQRS, C)
+  values_from = c(N, ER, EQR, EQRS, C)
 )
 
 
@@ -528,7 +544,7 @@ wk7 <- pivot_wider(
 
 # Assessment result - UnitID, N, ER, EQR, EQRS, C
 # --> will save wk9 as "Assessment.csv"
-wk9 <- wk6 %>% 
+wk8 <- wk6 %>% 
   group_by(UnitID) %>% 
   summarize(
     N = n(),
@@ -536,113 +552,36 @@ wk9 <- wk6 %>%
     EQR = min(EQR), 
     EQRS = min(EQRS), 
     C = mean(C)
-  ) %>% 
-  left_join(wk7, by = "UnitID") %>% 
+  )
+
+wk9 <- wk8 %>%
+  left_join(wk7, by = "UnitID") %>%
+  # assign Status and Confidence Classes
   mutate(
-    EQRS_Class = case_when(
-      EQRS < 0.2 ~ "Bad",
-      0.2 <= EQRS & EQRS < 0.4 ~ "Poor",
-      0.4 <= EQRS & EQRS < 0.6 ~ "Moderate",
-      0.6 <= EQRS & EQRS < 0.8 ~ "Good",
-      0.8 <= EQRS ~ "High"
+    across(
+      starts_with("EQRS"),
+      ~case_when(
+        .x < 0.2 ~ "Bad",
+        0.2 <= .x & .x < 0.4 ~ "Poor",
+        0.4 <= .x & .x < 0.6 ~ "Moderate",
+        0.6 <= .x & .x < 0.8 ~ "Good",
+        0.8 <= .x ~ "High"
+      ),
+      .names = "{col}_Class"
+    ),
+    across(
+      starts_with("C"),
+      ~case_when(
+        .x < 50 ~ "Low",
+        50 <= .x & .x < 75 ~ "Moderate",
+        75 <= .x ~ "High"
+      ),
+      .names = "{col}_Class"
     )
   )
+
 
 # Write results
 fwrite(wk3, file = file.path(outputPath, "Annual_Indicator.csv"))
 fwrite(wk5, file = file.path(outputPath, "Assessment_Indicator.csv"))
 fwrite(wk9, file = file.path(outputPath, "Assessment.csv"))
-
-# Create plots
-EQRS_Class_colors <- c("#3BB300", "#99FF66", "#FFCABF", "#FF8066", "#FF0000")
-EQRS_Class_limits <- c("High", "Good", "Moderate", "Poor", "Bad")
-EQRS_Class_labels <- c(">= 0.8 - 1.0 (High)", ">= 0.6 - 0.8 (Good)", ">= 0.4 - 0.6 (Moderate)", ">= 0.2 - 0.4 (Poor)", ">= 0.0 - 0.2 (Bad)")
-
-#basemap <- get_map(location=c(lon = -1, lat = 53), zoom = 5)
-
-# Assessment map
-wk <- merge(units, wk9, all.x = TRUE)
-
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Status ", assessmentPeriod)) +
-  geom_sf(aes(fill = EQRS_Class)) +
-  scale_fill_manual(name = "EQRS", values = EQRS_Class_colors, limits = EQRS_Class_limits, labels = EQRS_Class_labels)
-
-ggsave(file.path(outputPath, "Assessment_Map.png"), width = 12, height = 9, dpi = 300)
-
-# Create Assessment Indicator maps
-for (i in 1:nrow(indicators)) {
-  indicatorID <- indicators[i, IndicatorID]
-  indicatorCode <- indicators[i, Code]
-  indicatorName <- indicators[i, Name]
-  indicatorYearMin <- indicators[i, YearMin]
-  indicatorYearMax <- indicators[i, YearMax]
-  indicatorMonthMin <- indicators[i, MonthMin]
-  indicatorMonthMax <- indicators[i, MonthMax]
-  indicatorDepthMin <- indicators[i, DepthMin]
-  indicatorDepthMax <- indicators[i, DepthMax]
-  indicatorYearMin <- indicators[i, YearMin]
-  indicatorMetric <- indicators[i, Metric]
-  
-  title <- paste0("Eutrophication Status ", indicatorYearMin, "-", indicatorYearMax)
-  subtitle <- paste0(indicatorName, " (", indicatorCode, ")", "\n")
-  subtitle <- paste0(subtitle, "Months: ", indicatorMonthMin, "-", indicatorMonthMax, ", ")
-  subtitle <- paste0(subtitle, "Depths: ", indicatorDepthMin, "-", indicatorDepthMax, ", ")
-  subtitle <- paste0(subtitle, "Metric: ", indicatorMetric)
-  fileName <- gsub(":", "", paste0("Assessment_Indicator_Map_", indicatorCode, ".png"))
-  
-  wk <- wk5[IndicatorID == indicatorID] %>% setkey(UnitID)
-
-  wk <- merge(units, wk, by = "UnitID", all.x = TRUE)
-  
-  ggplot(wk) +
-    labs(title = title , subtitle = subtitle) +
-    geom_sf(aes(fill = EQRS_Class)) +
-    scale_fill_manual(name = "EQRS", values = EQRS_Class_colors, limits = EQRS_Class_limits, labels = EQRS_Class_labels)
-  
-  ggsave(file.path(outputPath, fileName), width = 12, height = 9, dpi = 300)
-}
-
-# Create Annual Indicator bar charts
-for (i in 1:nrow(indicators)) {
-  indicatorID <- indicators[i, IndicatorID]
-  indicatorCode <- indicators[i, Code]
-  indicatorName <- indicators[i, Name]
-  indicatorUnit <- indicators[i, Units]
-  indicatorYearMin <- indicators[i, YearMin]
-  indicatorYearMax <- indicators[i, YearMax]
-  indicatorMonthMin <- indicators[i, MonthMin]
-  indicatorMonthMax <- indicators[i, MonthMax]
-  indicatorDepthMin <- indicators[i, DepthMin]
-  indicatorDepthMax <- indicators[i, DepthMax]
-  indicatorYearMin <- indicators[i, YearMin]
-  indicatorMetric <- indicators[i, Metric]
-  for (j in 1:nrow(units)) {
-    unitID <- as.data.table(units)[j, UnitID]
-    unitCode <- as.data.table(units)[j, Code]
-    unitName <- as.data.table(units)[j, Description]
-    
-    title <- paste0("Eutrophication State [ES, CI, N] and Threshold [ET] ", indicatorYearMin, "-", indicatorYearMax)
-    subtitle <- paste0(indicatorName, " (", indicatorCode, ")", " in ", unitName, " (", unitCode, ")", "\n")
-    subtitle <- paste0(subtitle, "Months: ", indicatorMonthMin, "-", indicatorMonthMax, ", ")
-    subtitle <- paste0(subtitle, "Depths: ", indicatorDepthMin, "-", indicatorDepthMax, ", ")
-    subtitle <- paste0(subtitle, "Metric: ", indicatorMetric, ", ")
-    subtitle <- paste0(subtitle, "Unit: ", indicatorUnit)
-    fileName <- gsub(":", "", paste0("Annual_Indicator_Bar_", indicatorCode, "_", unitCode, ".png"))
-    
-    wk <- wk3[IndicatorID == indicatorID & UnitID == unitID]
-    
-    if (nrow(wk) > 0) {
-      ggplot(wk, aes(x = factor(Period, levels = indicatorYearMin:indicatorYearMax), y = ES)) +
-        labs(title = title , subtitle = subtitle) +
-        geom_col() +
-        geom_text(aes(label = N), vjust = -0.25, hjust = -0.25) +
-        geom_errorbar(aes(ymin = ES - CI, ymax = ES + CI), width = .2) +
-        geom_hline(aes(yintercept = ET)) +
-        scale_x_discrete(NULL, factor(indicatorYearMin:indicatorYearMax), drop=FALSE) +
-        scale_y_continuous(NULL)
-      
-      ggsave(file.path(outputPath, fileName), width = 12, height = 9, dpi = 300)
-    }
-  }
-}
