@@ -1,119 +1,156 @@
-# Install and load R packages ---------------------------------------------
-ipak <- function(pkg){
-  new.pkg <- pkg[!(pkg %in% installed.packages()[, "Package"])]
-  if (length(new.pkg)) 
-    install.packages(new.pkg, dependencies = TRUE)
-  sapply(pkg, require, character.only = TRUE)
-}
-packages <- c("sf", "data.table", "tidyverse", "readxl", "ggplot2", "ggmap", "mapview", "httr", "R.utils")
-ipak(packages)
+## Abbreviations:
+## ES: indicator data; or once aggregated, indicator state/status
+## ESQ: quality flag for indicator data
+## CI: confidence interval associated with state ES
+## ET: indicator-spatial area specific target (threshold)
+## GTC: general temporal confidence, from number of annual observations
+## STC: specific temporal confidence, from number of annual missing months
+## SSC: specific spatial confidence, from area of sampled grid units as a percentage to the total unit area
+## TC: temporal confidence
+## TC_Class: temporal confidence classification/level
+## SC: spatial confidence
+## SC_Class: spatial confidence classification/level
+## ACC: accuracy confidence
+## ACC_Class: accuracy confidence classification/level
+## C: confidence
+## C_Class: confidence classification/level
+## ES: ecological status
+## ER: eutrophication ratio
+## EQR_XX: ecological quality ratio boundaries
+#####  HG: high-to-good
+#####  GM: good-to-moderate
+#####  MP: moderate-to-poor
+#####  PB: poor-to-bad
+## ACDEV: acceptable deviation from target (?)
+## EQR: ecological quality ratio (status)
+## EQRS: ecological quality ratio, scaled (status) 
+## EQRS_Class: ecological quality ratio (status) classification/level
+## N: number of grouped rows in each step of aggregating the data
+## NM: the number of months in the period with data
+## wk3: Annual Indicator
+## wk5: Assessment Indicator
+## wk9: Assessment
 
-# Define assessment period i.e. uncomment the period you want to run the assessment for!
-#assessmentPeriod <- "1877-9999"
-#assessmentPeriod <- "2011-2016" # HOLAS II
-assessmentPeriod <- "2016-2021" # HOLAS III
 
-# Set flag to determined if the combined chlorophyll a in-situ/satellite indicator is a simple mean or a weighted mean based on confidence measures
-combined_Chlorophylla_IsWeighted <- TRUE
+## FOR BHI REFACTORING
+## don't use data saved to dropbox files; will pull in and harmonize data from original sources (see BHI-v2024 repo)
+## refactoring HEAT code into functions, to be sourced and used in data prep scripts of BHIv2024 repository
 
-# Define paths
-inputPath <- file.path("Input", assessmentPeriod)
-outputPath <- file.path("Output", assessmentPeriod)
+##### (0) 'stationSamples' datasets created in data prep doc
+##### (1) 'eut_gridunits' function used in data prep doc 
+##### (2) 'stations' table made and used in data prep doc to filter out stations not in spatial units
+##### (3) 'eut_monthly_station_means' function used in data prep doc to make bhi data layers
+##### (4) '
 
-# Create paths
-dir.create(inputPath, showWarnings = FALSE, recursive = TRUE)
-dir.create(outputPath, showWarnings = FALSE, recursive = TRUE)
 
-# Download and unpack files needed for the assessment --------------------------
-download.file.unzip.maybe <- function(url, refetch = FALSE, path = ".") {
-  dest <- file.path(path, sub("\\?.+", "", basename(url)))
-  if (refetch || !file.exists(dest)) {
-    download.file(url, dest, mode = "wb")
-    if (tools::file_ext(dest) == "zip") {
-      unzip(dest, exdir = path)
-    }
-  }
-}
 
-urls <- c()
-unitsFile <- file.path(inputPath, "")
-configurationFile <- file.path(inputPath, "")
-stationSamplesBOTFile <- file.path(inputPath, "")
-stationSamplesCTDFile <- file.path(inputPath, "")
-stationSamplesPMPFile <- file.path(inputPath, "")
-
-if (assessmentPeriod == "1877-9999"){
-  urls <- c("https://www.dropbox.com/s/qw4gsrj3yeri5k2/HELCOM_subbasin_with_coastal_WFD_waterbodies_or_watertypes_2022_eutro.zip?dl=1",
-            "https://www.dropbox.com/s/q42p5jneai2c4lh/Configuration1877-9999.xlsx?dl=1",
-            "https://www.dropbox.com/s/zwxdcgpivbjrr2f/StationSamples1877-9999BOT_2022-12-09.txt.gz?dl=1",
-            "https://www.dropbox.com/s/hissa42qvzit3ou/StationSamples1877-9999CTD_2022-12-09.txt.gz?dl=1",
-            "https://www.dropbox.com/s/dqqezbeco1dudy0/StationSamples1877-9999PMP_2022-12-09.txt.gz?dl=1")
-  unitsFile <- file.path(inputPath, "HELCOM_subbasin_with_coastal_WFD_waterbodies_or_watertypes_2022_eutro.shp")
-  configurationFile <- file.path(inputPath, "Configuration1877-9999.xlsx")
-  stationSamplesBOTFile <- file.path(inputPath, "StationSamples1877-9999BOT_2022-12-09.txt.gz")
-  stationSamplesCTDFile <- file.path(inputPath, "StationSamples1877-9999CTD_2022-12-09.txt.gz")
-  stationSamplesPMPFile <- file.path(inputPath, "StationSamples1877-9999PMP_2022-12-09.txt.gz")
-} else if (assessmentPeriod == "2011-2016"){
-  urls <- c("https://www.dropbox.com/s/rub2x8k4d2qy8cu/AssessmentUnits.zip?dl=1",
-            "https://www.dropbox.com/s/nzcllbb1vf7plvq/Configuration2011-2016.xlsx?dl=1",
-            "https://www.dropbox.com/s/ee6ngcmyjakhbrt/StationSamples2011-2016BOT_2022-12-09.txt.gz?dl=1",
-            "https://www.dropbox.com/s/qxooza0yuie3tlk/StationSamples2011-2016CTD_2022-12-09.txt.gz?dl=1",
-            "https://www.dropbox.com/s/9t758julyxeuv6n/StationSamples2011-2016PMP_2022-12-09.txt.gz?dl=1")
-  unitsFile <- file.path(inputPath, "AssessmentUnits.shp")
-  configurationFile <- file.path(inputPath, "Configuration2011-2016.xlsx")
-  stationSamplesBOTFile <- file.path(inputPath, "StationSamples2011-2016BOT_2022-12-09.txt.gz")
-  stationSamplesCTDFile <- file.path(inputPath, "StationSamples2011-2016CTD_2022-12-09.txt.gz")
-  stationSamplesPMPFile <- file.path(inputPath, "StationSamples2011-2016PMP_2022-12-09.txt.gz")
-} else if (assessmentPeriod == "2016-2021") {
-  urls <- c("https://www.dropbox.com/s/qw4gsrj3yeri5k2/HELCOM_subbasin_with_coastal_WFD_waterbodies_or_watertypes_2022_eutro.zip?dl=1",
-            "https://www.dropbox.com/s/tp5yh0v92faica2/Configuration2016-2021.xlsx?dl=1",
-            "https://www.dropbox.com/s/rymfxidvimqbpxl/StationSamples2016-2021BOT_2022-12-09.txt.gz?dl=1",
-            "https://www.dropbox.com/s/drk5clui9s3pc8v/StationSamples2016-2021CTD_2022-12-09.txt.gz?dl=1",
-            "https://www.dropbox.com/s/dn1v9jbyj35hud6/StationSamples2016-2021PMP_2022-12-09.txt.gz?dl=1")
-  unitsFile <- file.path(inputPath, "HELCOM_subbasin_with_coastal_WFD_waterbodies_or_watertypes_2022_eutro.shp")
-  configurationFile <- file.path(inputPath, "Configuration2016-2021.xlsx")
-  stationSamplesBOTFile <- file.path(inputPath, "StationSamples2016-2021BOT_2022-12-09.txt.gz")
-  stationSamplesCTDFile <- file.path(inputPath, "StationSamples2016-2021CTD_2022-12-09.txt.gz")
-  stationSamplesPMPFile <- file.path(inputPath, "StationSamples2016-2021PMP_2022-12-09.txt.gz")
-}
-
-files <- sapply(urls, download.file.unzip.maybe, path = inputPath)
+# # Install and load R packages ---------------------------------------------
+# ipak <- function(pkg){
+#   new.pkg <- pkg[!(pkg %in% installed.packages()[, "Package"])]
+#   if (length(new.pkg)) 
+#     install.packages(new.pkg, dependencies = TRUE)
+#   sapply(pkg, require, character.only = TRUE)
+# }
+# packages <- c("sf", "data.table", "tidyverse", "readxl", "ggplot2", "ggmap", "mapview", "httr", "R.utils")
+# ipak(packages)
+# 
+# # Define assessment period i.e. uncomment the period you want to run the assessment for!
+# #assessmentPeriod <- "1877-9999"
+# #assessmentPeriod <- "2011-2016" # HOLAS II
+# assessmentPeriod <- "2016-2021" # HOLAS III
+# 
+# # Set flag to determined if the combined chlorophyll a in-situ/satellite indicator is a simple mean or a weighted mean based on confidence measures
+# combined_Chlorophylla_IsWeighted <- TRUE
+# 
+# # Define paths
+# inputPath <- file.path("Input", assessmentPeriod)
+# outputPath <- file.path("Output", assessmentPeriod)
+# 
+# # Create paths
+# dir.create(inputPath, showWarnings = FALSE, recursive = TRUE)
+# dir.create(outputPath, showWarnings = FALSE, recursive = TRUE)
+# 
+# # Download and unpack files needed for the assessment --------------------------
+# download.file.unzip.maybe <- function(url, refetch = FALSE, path = ".") {
+#   dest <- file.path(path, sub("\\?.+", "", basename(url)))
+#   if (refetch || !file.exists(dest)) {
+#     download.file(url, dest, mode = "wb")
+#     if (tools::file_ext(dest) == "zip") {
+#       unzip(dest, exdir = path)
+#     }
+#   }
+# }
+# 
+# urls <- c()
+# unitsFile <- file.path(inputPath, "")
+# configurationFile <- file.path(inputPath, "")
+# stationSamplesBOTFile <- file.path(inputPath, "")
+# stationSamplesCTDFile <- file.path(inputPath, "")
+# stationSamplesPMPFile <- file.path(inputPath, "")
+# 
+# if (assessmentPeriod == "1877-9999"){
+#   urls <- c("https://www.dropbox.com/s/qw4gsrj3yeri5k2/HELCOM_subbasin_with_coastal_WFD_waterbodies_or_watertypes_2022_eutro.zip?dl=1",
+#             "https://www.dropbox.com/s/q42p5jneai2c4lh/Configuration1877-9999.xlsx?dl=1",
+#             "https://www.dropbox.com/s/zwxdcgpivbjrr2f/StationSamples1877-9999BOT_2022-12-09.txt.gz?dl=1",
+#             "https://www.dropbox.com/s/hissa42qvzit3ou/StationSamples1877-9999CTD_2022-12-09.txt.gz?dl=1",
+#             "https://www.dropbox.com/s/dqqezbeco1dudy0/StationSamples1877-9999PMP_2022-12-09.txt.gz?dl=1")
+#   unitsFile <- file.path(inputPath, "HELCOM_subbasin_with_coastal_WFD_waterbodies_or_watertypes_2022_eutro.shp")
+#   configurationFile <- file.path(inputPath, "Configuration1877-9999.xlsx")
+#   stationSamplesBOTFile <- file.path(inputPath, "StationSamples1877-9999BOT_2022-12-09.txt.gz")
+#   stationSamplesCTDFile <- file.path(inputPath, "StationSamples1877-9999CTD_2022-12-09.txt.gz")
+#   stationSamplesPMPFile <- file.path(inputPath, "StationSamples1877-9999PMP_2022-12-09.txt.gz")
+# } else if (assessmentPeriod == "2011-2016"){
+#   urls <- c("https://www.dropbox.com/s/rub2x8k4d2qy8cu/AssessmentUnits.zip?dl=1",
+#             "https://www.dropbox.com/s/nzcllbb1vf7plvq/Configuration2011-2016.xlsx?dl=1",
+#             "https://www.dropbox.com/s/ee6ngcmyjakhbrt/StationSamples2011-2016BOT_2022-12-09.txt.gz?dl=1",
+#             "https://www.dropbox.com/s/qxooza0yuie3tlk/StationSamples2011-2016CTD_2022-12-09.txt.gz?dl=1",
+#             "https://www.dropbox.com/s/9t758julyxeuv6n/StationSamples2011-2016PMP_2022-12-09.txt.gz?dl=1")
+#   unitsFile <- file.path(inputPath, "AssessmentUnits.shp")
+#   configurationFile <- file.path(inputPath, "Configuration2011-2016.xlsx")
+#   stationSamplesBOTFile <- file.path(inputPath, "StationSamples2011-2016BOT_2022-12-09.txt.gz")
+#   stationSamplesCTDFile <- file.path(inputPath, "StationSamples2011-2016CTD_2022-12-09.txt.gz")
+#   stationSamplesPMPFile <- file.path(inputPath, "StationSamples2011-2016PMP_2022-12-09.txt.gz")
+# } else if (assessmentPeriod == "2016-2021") {
+#   urls <- c("https://www.dropbox.com/s/qw4gsrj3yeri5k2/HELCOM_subbasin_with_coastal_WFD_waterbodies_or_watertypes_2022_eutro.zip?dl=1",
+#             "https://www.dropbox.com/s/tp5yh0v92faica2/Configuration2016-2021.xlsx?dl=1",
+#             "https://www.dropbox.com/s/rymfxidvimqbpxl/StationSamples2016-2021BOT_2022-12-09.txt.gz?dl=1",
+#             "https://www.dropbox.com/s/drk5clui9s3pc8v/StationSamples2016-2021CTD_2022-12-09.txt.gz?dl=1",
+#             "https://www.dropbox.com/s/dn1v9jbyj35hud6/StationSamples2016-2021PMP_2022-12-09.txt.gz?dl=1")
+#   unitsFile <- file.path(inputPath, "HELCOM_subbasin_with_coastal_WFD_waterbodies_or_watertypes_2022_eutro.shp")
+#   configurationFile <- file.path(inputPath, "Configuration2016-2021.xlsx")
+#   stationSamplesBOTFile <- file.path(inputPath, "StationSamples2016-2021BOT_2022-12-09.txt.gz")
+#   stationSamplesCTDFile <- file.path(inputPath, "StationSamples2016-2021CTD_2022-12-09.txt.gz")
+#   stationSamplesPMPFile <- file.path(inputPath, "StationSamples2016-2021PMP_2022-12-09.txt.gz")
+# }
+# 
+# files <- sapply(urls, download.file.unzip.maybe, path = inputPath)
 
 # Assessment Units + Grid Units-------------------------------------------------
 
-if (assessmentPeriod == "2011-2016") {
+eut_gridunits <- function(unitsFile, dtUnitGridSize){
+  require(data.table)
+  require(dplyr)
+  require(sf)
+  
   # Read assessment unit from shape file
   units <- st_read(unitsFile)
-  
-  # Filter for open sea assessment units
-  units <- units[units$Code %like% 'SEA',]
-  
-  # Correct Description column name - temporary solution!
-  colnames(units)[2] <- "Description"
-  
-  # Correct Åland Sea ascii character - temporary solution!
-  units[14,2] <- 'Åland Sea'
-  
-  # Include stations from position 55.86667+-0.01667 12.75+-0.01667 which will include the Danish station KBH/DMU 431 and the Swedish station Wlandskrona into assessment unit 3/SEA-003
-  units[3,] <- st_union(units[3,],st_as_sfc("POLYGON((12.73333 55.85,12.73333 55.88334,12.76667 55.88334,12.76667 55.85,12.73333 55.85))", crs = 4326))
-  
-  # Assign IDs
-  units$UnitID = 1:nrow(units)
-  
-  # Transform projection into ETRS_1989_LAEA
-  units <- st_transform(units, crs = 3035)
-  
-  # Calculate area
-  units$UnitArea <- st_area(units)
-} else {
-  # Read assessment unit from shape file
-  units <- st_read(unitsFile) %>% st_zm()
+  if(!is.null(st_z_range(units))){
+    units <- st_zm(units, drop = TRUE)
+  }
   
   # Filter for open sea assessment units
   units <- units[units$HELCOM_ID %like% 'SEA',]
   
-  # Include stations from position 55.86667+-0.01667 12.75+-0.01667 which will include the Danish station KBH/DMU 431 and the Swedish station Wlandskrona into assessment unit 3/SEA-003
-  units[3,] <- st_union(units[3,],st_transform(st_as_sfc("POLYGON((12.73333 55.85,12.73333 55.88334,12.76667 55.88334,12.76667 55.85,12.73333 55.85))", crs = 4326), crs = 3035))
+  ## confirm crs or transform, epsg 3035 ETRS89 / LAEA Europe
+  units <- st_transform(units, crs = 3035)
+  
+  # Include stations from position 55.86667+-0.01667 12.75+-0.01667 
+  ## which will include the Danish station KBH/DMU 431 and 
+  ## the Swedish station Wlandskrona into assessment unit 3/SEA-003
+  units[which(units$HELCOM_ID %like% "003"),] <- st_union(
+    units[which(units$HELCOM_ID %like% "003"),],
+    st_transform(st_as_sfc("POLYGON((12.73333 55.85,12.73333 55.88334,12.76667 55.88334,12.76667 55.85,12.73333 55.85))", crs = 4326), crs = 3035)
+  )
   
   # Order, Rename and Remove columns
   units <- as.data.table(units)[order(HELCOM_ID), .(Code = HELCOM_ID, Description = Name, GEOM = geometry)] %>%
@@ -122,18 +159,20 @@ if (assessmentPeriod == "2011-2016") {
   # Assign IDs
   units$UnitID = 1:nrow(units)
 
-  # Identify invalid geometries
-  st_is_valid(units)
-  
   # Calculate area
   units$UnitArea <- st_area(units)
-}
 
-# Identify invalid geometries
-st_is_valid(units)
-
-# Make geometries valid by doing the buffer of nothing trick
-#units <- sf::st_buffer(units, 0.0)
+  # Identify invalid geometries
+  message(sprintf(
+    "%s invalid geometries out of %s units", 
+    sum(!st_is_valid(units)), 
+    nrow(units)
+  ))
+  
+  # Make geometries valid by doing the buffer of nothing trick
+  if(any(!st_is_valid(units))){
+    units <- st_buffer(units, 0.0)
+  }
 
 # Identify overlapping assessment units
 #st_overlaps(units)
@@ -164,57 +203,72 @@ make.gridunits <- function(units, gridSize) {
   return(gridunits)
 }
 
-gridunits10 <- make.gridunits(units, 10000)
-gridunits30 <- make.gridunits(units, 30000)
-gridunits60 <- make.gridunits(units, 60000)
+# gridunits10 <- make.gridunits(units, 10000)
+# gridunits30 <- make.gridunits(units, 30000)
+# gridunits60 <- make.gridunits(units, 60000)
+# 
+# unitGridSize <- as.data.table(read_excel(configurationFile, sheet = "UnitGridSize")) %>% setkey(UnitID)
+# 
+# a <- merge(unitGridSize[GridSize == 10000], gridunits10 %>% select(UnitID, GridID, GridArea = Area))
+# b <- merge(unitGridSize[GridSize == 30000], gridunits30 %>% select(UnitID, GridID, GridArea = Area))
+# c <- merge(unitGridSize[GridSize == 60000], gridunits60 %>% select(UnitID, GridID, GridArea = Area))
+# gridunits <- st_as_sf(rbindlist(list(a,b,c)))
+# rm(a,b,c)
 
-unitGridSize <- as.data.table(read_excel(configurationFile, sheet = "UnitGridSize")) %>% setkey(UnitID)
+unitGridSize <- dtUnitGridSize |> 
+  mutate(GridSize = GridSize*1e4) |> 
+  filter(!is.na(GridSize)) |> 
+  data.table() |> 
+  setkey(Code)
 
-a <- merge(unitGridSize[GridSize == 10000], gridunits10 %>% select(UnitID, GridID, GridArea = Area))
-b <- merge(unitGridSize[GridSize == 30000], gridunits30 %>% select(UnitID, GridID, GridArea = Area))
-c <- merge(unitGridSize[GridSize == 60000], gridunits60 %>% select(UnitID, GridID, GridArea = Area))
-gridunits <- st_as_sf(rbindlist(list(a,b,c)))
-rm(a,b,c)
+gridunits <- unique(unitGridSize$GridSize) |> 
+  lapply(function(x){
+    tmp <- make.gridunits(units, x) |> 
+      select(Code, GridID, GridArea = Area)
+    m <- merge(unitGridSize[GridSize == x], tmp)
+    return(m)
+  }) |> 
+  rbindlist() |>
+  st_as_sf()
+
+## plots of units/gridunits moved
+## see plots in BHIv2024 data prep Rmarkdown
 
 gridunits <- st_cast(gridunits)
+return(list(grid = gridunits, opensea = units))
+}
 
-#st_write(gridunits, file.path(outputPath, "gridunits.shp"), delete_layer = TRUE)
 
-# Plot
-ggplot() + geom_sf(data = units) + coord_sf()
-ggsave(file.path(outputPath, "Assessment_Units.png"), width = 12, height = 9, dpi = 300)
-ggplot() + geom_sf(data = gridunits10) + coord_sf()
-ggsave(file.path(outputPath, "Assessment_GridUnits10.png"), width = 12, height = 9, dpi = 300)
-ggplot() + geom_sf(data = gridunits30) + coord_sf()
-ggsave(file.path(outputPath, "Assessment_GridUnits30.png"), width = 12, height = 9, dpi = 300)
-ggplot() + geom_sf(data = gridunits60) + coord_sf()
-ggsave(file.path(outputPath, "Assessment_GridUnits60.png"), width = 12, height = 9, dpi = 300)
-ggplot() + geom_sf(data = st_cast(gridunits)) + coord_sf()
-ggsave(file.path(outputPath, "Assessment_GridUnits.png"), width = 12, height = 9, dpi = 300)
+## don't read in station sample data
+## just make into a set of functions used in BHIv2024
 
-# Read station sample data -----------------------------------------------------
+# # Read station sample data -----------------------------------------------------
+# 
+# # Ocean hydro chemistry - Bottle and low resolution CTD data
+# stationSamplesBOT <- fread(input = stationSamplesBOTFile, sep = "\t", na.strings = "NULL", stringsAsFactors = FALSE, header = TRUE, check.names = TRUE)
+# stationSamplesBOT[, Type := "B"]
+# 
+# # Ocean hydro chemistry - High resolution CTD data
+# stationSamplesCTD <- fread(input = stationSamplesCTDFile, sep = "\t", na.strings = "NULL", stringsAsFactors = FALSE, header = TRUE, check.names = TRUE)
+# stationSamplesCTD[, Type := "C"]
+# 
+# # Ocean hydro chemistry - Pump data
+# stationSamplesPMP <- fread(input = stationSamplesPMPFile, sep = "\t", na.strings = "NULL", stringsAsFactors = FALSE, header = TRUE, check.names = TRUE)
+# stationSamplesPMP[, Type := "P"]
+# 
+# # Combine station samples
+# stationSamples <- rbindlist(list(stationSamplesBOT, stationSamplesCTD, stationSamplesPMP), use.names = TRUE, fill = TRUE)
+# 
+# # Remove original data tables
+# rm(stationSamplesBOT, stationSamplesCTD, stationSamplesPMP)
+# 
+# # Unique stations by natural key
+# uniqueN(stationSamples, by = c("Cruise", "Station", "Type", "Year", "Month", "Day", "Hour", "Minute", "Longitude..degrees_east.", "Latitude..degrees_north."))
 
-# Ocean hydro chemistry - Bottle and low resolution CTD data
-stationSamplesBOT <- fread(input = stationSamplesBOTFile, sep = "\t", na.strings = "NULL", stringsAsFactors = FALSE, header = TRUE, check.names = TRUE)
-stationSamplesBOT[, Type := "B"]
-
-# Ocean hydro chemistry - High resolution CTD data
-stationSamplesCTD <- fread(input = stationSamplesCTDFile, sep = "\t", na.strings = "NULL", stringsAsFactors = FALSE, header = TRUE, check.names = TRUE)
-stationSamplesCTD[, Type := "C"]
-
-# Ocean hydro chemistry - Pump data
-stationSamplesPMP <- fread(input = stationSamplesPMPFile, sep = "\t", na.strings = "NULL", stringsAsFactors = FALSE, header = TRUE, check.names = TRUE)
-stationSamplesPMP[, Type := "P"]
-
-# Combine station samples
-stationSamples <- rbindlist(list(stationSamplesBOT, stationSamplesCTD, stationSamplesPMP), use.names = TRUE, fill = TRUE)
-
-# Remove original data tables
-rm(stationSamplesBOT, stationSamplesCTD, stationSamplesPMP)
-
-# Unique stations by natural key
-uniqueN(stationSamples, by = c("Cruise", "Station", "Type", "Year", "Month", "Day", "Hour", "Minute", "Longitude..degrees_east.", "Latitude..degrees_north."))
-
+eut_add_stations <- function(stationSamples, gridunits){
+  require(data.table)
+  require(sf)
+  
 # Assign station ID by natural key
 stationSamples[, StationID := .GRP, by = .(Cruise, Station, Type, Year, Month, Day, Hour, Minute, Longitude..degrees_east., Latitude..degrees_north.)]
 
@@ -241,17 +295,29 @@ stations <- st_set_geometry(stations, NULL) %>% as.data.table()
 # Merge stations back into station samples - getting rid of station samples not classified into assessment units
 stationSamples <- stations[stationSamples, on = .(Longitude..degrees_east., Latitude..degrees_north.), nomatch = 0]
 
-# Output station samples mapped to assessment units for contracting parties to check i.e. acceptance level 1
-fwrite(stationSamples[Type == 'B'], file.path(outputPath, "StationSamplesBOT.csv"))
-fwrite(stationSamples[Type == 'C'], file.path(outputPath, "StationSamplesCTD.csv"))
-fwrite(stationSamples[Type == 'P'], file.path(outputPath, "StationSamplesPMP.csv"))
+# # Output station samples mapped to assessment units for contracting parties to check i.e. acceptance level 1
+# fwrite(stationSamples[Type == 'B'], file.path(outputPath, "StationSamplesBOT.csv"))
+# fwrite(stationSamples[Type == 'C'], file.path(outputPath, "StationSamplesCTD.csv"))
+# fwrite(stationSamples[Type == 'P'], file.path(outputPath, "StationSamplesPMP.csv"))
+# 
+# # Read indicator configs -------------------------------------------------------
+# indicators <- as.data.table(read_excel(configurationFile, sheet = "Indicators", col_types = c("numeric", "numeric", "text", "text", "text", "text", "numeric", "numeric", "numeric", "numeric", "numeric", "numeric", "text", "numeric", "numeric", "text", "numeric", "numeric", "numeric", "numeric", "numeric", "numeric"))) %>% setkey(IndicatorID)
+# indicatorUnits <- as.data.table(read_excel(configurationFile, sheet = "IndicatorUnits", col_types = "numeric")) %>% setkey(IndicatorID, UnitID)
+# indicatorUnitResults <- as.data.table(read_excel(configurationFile, sheet = "IndicatorUnitResults", col_types = "numeric")) %>% setkey(IndicatorID, UnitID, Period)
 
-# Read indicator configs -------------------------------------------------------
-indicators <- as.data.table(read_excel(configurationFile, sheet = "Indicators", col_types = c("numeric", "numeric", "text", "text", "text", "text", "numeric", "numeric", "numeric", "numeric", "numeric", "numeric", "text", "numeric", "numeric", "text", "numeric", "numeric", "numeric", "numeric", "numeric", "numeric"))) %>% setkey(IndicatorID)
-indicatorUnits <- as.data.table(read_excel(configurationFile, sheet = "IndicatorUnits", col_types = "numeric")) %>% setkey(IndicatorID, UnitID)
-indicatorUnitResults <- as.data.table(read_excel(configurationFile, sheet = "IndicatorUnitResults", col_types = "numeric")) %>% setkey(IndicatorID, UnitID, Period)
+return(stationSamples)
+}
 
-wk2list = list()
+eut_monthly_station_means <- function(stationSamples, dtIndicatorsConfiguration){
+  require(data.table)
+  require(sf)
+  
+  wk1list = list()
+  
+  ## indicators table given as a function argument
+  indicators <- dtIndicatorsConfiguration |> 
+    data.table() |> 
+    setkey(IndicatorID)
 
 # Loop indicators --------------------------------------------------------------
 for(i in 1:nrow(indicators[IndicatorID < 1000,])){
@@ -335,7 +401,29 @@ for(i in 1:nrow(indicators[IndicatorID < 1000,])){
   
   # Calculate station mean --> UnitID, GridID, GridArea, Period, Month, ES, SD, N
   wk1 <- wk0[, .(ES = mean(ES), SD = sd(ES), N = .N), keyby = .(IndicatorID, UnitID, GridID, GridArea, Period, Month, StationID)]
+  wk1list[[name]] <- wk1
+}
+  message("returning station monthly means")
+  return(wk1list)
+}
+
+eut_annual_unit_means <- function(wk1list, dtIndicatorsConfiguration){
+  require(data.table)
   
+  wk2list = list()
+  
+  # Loop indicators --------------------------------------------------------------
+  for(i in names(wk1list)){
+    wk1 <- wk1list[[IndicatorID == i]]
+
+  ## N is number of points per assessment unit / period, 
+  ## NM is number of distinct months in the assessment unit / period
+    
+  ## wk1 are grouped by StationID, identified not just by time-stamp and coordinates, but also 'station' and 'cruise'...
+  ## Why are measurements at same time-stamp and coordinates not averaged before taking assessment unit annual means??
+  ## Wouldn't this effectively weight certain points within the assessment unit more, if there are more measurements in that area/point?
+    
+    
   # Calculate annual mean --> UnitID, Period, ES, SD, N, NM
   wk2 <- wk1[, .(ES = mean(ES), SD = sd(ES), N = .N, NM = uniqueN(Month)), keyby = .(IndicatorID, UnitID, Period)]
   
@@ -348,15 +436,29 @@ for(i in 1:nrow(indicators[IndicatorID < 1000,])){
   wk2list[[i]] <- wk2
 }
 
-# Combine annual indicator results
-wk2 <- rbindlist(wk2list)
+# # Combine annual indicator results
+# wk2 <- rbindlist(wk2list)
+# 
+# # Combine with indicator results reported
+# wk2 <- rbindlist(list(wk2, indicatorUnitResults), fill = TRUE)
+# 
+# # Combine with indicator and indicator unit configuration tables
+# wk3 <- indicators[indicatorUnits[wk2]]
+  
+  wk3 <- wk2list |> 
+    rbindlist() |> 
+    merge(dtIndicatorsConfiguration, by = "IndicatorID", all.x = TRUE)
 
-# Combine with indicator results reported
-wk2 <- rbindlist(list(wk2, indicatorUnitResults), fill = TRUE)
+  message("returning annual means for assessment units")
+  return(wk3)
+}
 
-# Combine with indicator and indicator unit configuration tables
-wk3 <- indicators[indicatorUnits[wk2]]
-
+eut_confidence <- function(wk3, units, gridunits, dtConfCriteria){
+  require(data.table)
+  
+  wk3 <- wk3 |>
+    merge(dtConfCriteria, by = "IndicatorID", all.x = TRUE)
+  
 # Calculate General Temporal Confidence (GTC) - Confidence in number of annual observations
 wk3[is.na(GTC), GTC := ifelse(N > GTC_HM, 100, ifelse(N < GTC_ML, 0, 50))]
 
@@ -379,6 +481,18 @@ wk3[, SE := SD / sqrt(N)]
 
 # Calculate 95 % Confidence Interval
 wk3[, CI := qnorm(0.975) * SE]
+
+  return(wk3)
+}
+
+eut_status <- function(){
+  
+  ## add acceptable deviation column
+  ## value from indicatorUnits table of the configuration file
+  wk3[, ACDEV := ifelse(IndicatorID %in% c("DIN","DIP","TN","TP","CHLA"), 50,
+                        ifelse(IndicatorID %in% c("SECCHI"), 25, NA))]
+  wk3[, ACDEV := ifelse(IndicatorID == "SECCHI" & UnitID == "SEA-001", 24, 
+                        ifelse(IndicatorID == "SECCHI" & UnitID == "SEA-017", 33, ACDEV))]
 
 # Calculate Eutrophication Ratio (ER)
 wk3[, ER := ifelse(Response == 1, ES / ET, ET / ES)]
@@ -430,6 +544,8 @@ wk3[, EQRS_Class := ifelse(EQRS >= 0.8, "High",
 
 # ------------------------------------------------------------------------------
 
+eut_assessment <- function(){
+  
 # Calculate assessment means --> UnitID, Period, ES, SD, N, N_OBS, EQR, EQRS GTC, STC, SSC
 wk4 <- wk3[, .(Period = ifelse(min(Period) > 9999, min(Period), min(Period) * 10000 + max(Period)), ES = mean(ES), SD = sd(ES), ER = mean(ER), EQR = mean(EQR), EQRS = mean(EQRS), N = .N, N_OBS = sum(N), GTC = mean(GTC), STC = mean(STC), SSC = mean(SSC)), .(IndicatorID, UnitID)]
 
@@ -538,202 +654,30 @@ wk9[, C_3_Class := ifelse(C_3 >= 75, "High",
                         ifelse(C_3 >= 50, "Moderate", "Low"))]
 
 # Write results
-fwrite(wk3, file = file.path(outputPath, "Annual_Indicator.csv"))
-fwrite(wk5, file = file.path(outputPath, "Assessment_Indicator.csv"))
-fwrite(wk9, file = file.path(outputPath, "Assessment.csv"))
+# fwrite(wk3, file = file.path(outputPath, "Annual_Indicator.csv"))
+# fwrite(wk5, file = file.path(outputPath, "Assessment_Indicator.csv"))
+# fwrite(wk9, file = file.path(outputPath, "Assessment.csv"))
 
-# Create plots
-EQRS_Class_colors <- c(rgb(119,184,143,max=255), rgb(186,215,194,max=255), rgb(235,205,197,max=255), rgb(216,161,151,max=255), rgb(199,122,112,max=255))
-EQRS_Class_limits <- c("High", "Good", "Moderate", "Poor", "Bad")
-EQRS_Class_labels <- c(">= 0.8 - 1.0 (High)", ">= 0.6 - 0.8 (Good)", ">= 0.4 - 0.6 (Moderate)", ">= 0.2 - 0.4 (Poor)", ">= 0.0 - 0.2 (Bad)")
+  ## Return assessment results
+  ## BHI scores table needs to be formatted with specific columns and names
 
-C_Class_colors <- c(rgb(252,231,218,max=255), rgb(245,183,142,max=255), rgb(204,100,23,max=255))
-C_Class_limits <- c("High", "Moderate", "Low")
-C_Class_labels <- c(">= 75 % (High)", "50 - 74 % (Moderate)", "< 50 % (Low)")
-
-# Assessment map Status + Confidence
-wk <- merge(units, wk9, all.x = TRUE, by = "UnitID")
+  bhiscores <- wk9 |> 
+    
+  message("returning assessment results")
+  return(wk9)
+}
 
 # Status maps
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Status ", assessmentPeriod)) +
-  geom_sf(aes(fill = EQRS_Class)) +
-  scale_fill_manual(name = "EQRS", values = EQRS_Class_colors, limits = EQRS_Class_limits, labels = EQRS_Class_labels)
-ggsave(file.path(outputPath, "Assessment_Map_EQRS.png"), width = 12, height = 9, dpi = 300)
+## will be created with BHI viz functions
+## standardized to be used across all goals/indicators
 
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Status ", assessmentPeriod)) +
-  geom_sf(aes(fill = EQRS_1_Class)) +
-  scale_fill_manual(name = "EQRS_1", values = EQRS_Class_colors, limits = EQRS_Class_limits, labels = EQRS_Class_labels)
-ggsave(file.path(outputPath, "Assessment_Map_EQRS_1.png"), width = 12, height = 9, dpi = 300)
-
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Status ", assessmentPeriod)) +
-  geom_sf(aes(fill = EQRS_2_Class)) +
-  scale_fill_manual(name = "EQRS_2", values = EQRS_Class_colors, limits = EQRS_Class_limits, labels = EQRS_Class_labels)
-ggsave(file.path(outputPath, "Assessment_Map_EQRS_2.png"), width = 12, height = 9, dpi = 300)
-
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Status ", assessmentPeriod)) +
-  geom_sf(aes(fill = EQRS_3_Class)) +
-  scale_fill_manual(name = "EQRS_3", values = EQRS_Class_colors, limits = EQRS_Class_limits, labels = EQRS_Class_labels)
-ggsave(file.path(outputPath, "Assessment_Map_EQRS_3.png"), width = 12, height = 9, dpi = 300)
-
-# Confidence maps
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Confidence ", assessmentPeriod)) +
-  geom_sf(aes(fill = C_Class)) +
-  scale_fill_manual(name = "C", values = C_Class_colors, limits = C_Class_limits, labels = C_Class_labels)
-ggsave(file.path(outputPath, "Assessment_Map_C.png"), width = 12, height = 9, dpi = 300)
-
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Confidence ", assessmentPeriod)) +
-  geom_sf(aes(fill = C_1_Class)) +
-  scale_fill_manual(name = "C_1", values = C_Class_colors, limits = C_Class_limits, labels = C_Class_labels)
-ggsave(file.path(outputPath, "Assessment_Map_C_1.png"), width = 12, height = 9, dpi = 300)
-
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Confidence ", assessmentPeriod)) +
-  geom_sf(aes(fill = C_2_Class)) +
-  scale_fill_manual(name = "C_2", values = C_Class_colors, limits = C_Class_limits, labels = C_Class_labels)
-ggsave(file.path(outputPath, "Assessment_Map_C_2.png"), width = 12, height = 9, dpi = 300)
-
-ggplot(wk) +
-  ggtitle(label = paste0("Eutrophication Confidence ", assessmentPeriod)) +
-  geom_sf(aes(fill = C_3_Class)) +
-  scale_fill_manual(name = "C_3", values = C_Class_colors, limits = C_Class_limits, labels = C_Class_labels)
-ggsave(file.path(outputPath, "Assessment_Map_C_3.png"), width = 12, height = 9, dpi = 300)
 
 # Create Assessment Indicator maps
-for (i in 1:nrow(indicators[IndicatorID < 1000,])) {
-  indicatorID <- indicators[i, IndicatorID]
-  indicatorCode <- indicators[i, Code]
-  indicatorName <- indicators[i, Name]
-  indicatorYearMin <- indicators[i, YearMin]
-  indicatorYearMax <- indicators[i, YearMax]
-  indicatorMonthMin <- indicators[i, MonthMin]
-  indicatorMonthMax <- indicators[i, MonthMax]
-  indicatorDepthMin <- indicators[i, DepthMin]
-  indicatorDepthMax <- indicators[i, DepthMax]
-  indicatorYearMin <- indicators[i, YearMin]
-  indicatorMetric <- indicators[i, Metric]
+## will be created with BHI viz functions
+## standardized to be used across all goals/indicators
 
-  wk <- wk5[IndicatorID == indicatorID] %>% setkey(UnitID)
-  
-  wk <- merge(units, wk, by = "UnitID", all.x = TRUE)  
-    
-  # Status map (EQRS)
-  title <- paste0("Eutrophication Status ", indicatorYearMin, "-", indicatorYearMax)
-  subtitle <- paste0(indicatorName, " (", indicatorCode, ")", "\n")
-  subtitle <- paste0(subtitle, "Months: ", indicatorMonthMin, "-", indicatorMonthMax, ", ")
-  subtitle <- paste0(subtitle, "Depths: ", indicatorDepthMin, "-", indicatorDepthMax, ", ")
-  subtitle <- paste0(subtitle, "Metric: ", indicatorMetric)
-  fileName <- gsub(":", "", paste0("Assessment_Indicator_Map_", indicatorCode, "_EQRS", ".png"))
-  
-  ggplot(wk) +
-    labs(title = title , subtitle = subtitle) +
-    geom_sf(aes(fill = EQRS_Class)) +
-    scale_fill_manual(name = "EQRS", values = EQRS_Class_colors, limits = EQRS_Class_limits, labels = EQRS_Class_labels)
-  ggsave(file.path(outputPath, fileName), width = 12, height = 9, dpi = 300)
-
-  # Temporal Confidence map (TC)
-  title <- paste0("Eutrophication Temporal Confidence ", indicatorYearMin, "-", indicatorYearMax)
-  subtitle <- paste0(indicatorName, " (", indicatorCode, ")", "\n")
-  subtitle <- paste0(subtitle, "Months: ", indicatorMonthMin, "-", indicatorMonthMax, ", ")
-  subtitle <- paste0(subtitle, "Depths: ", indicatorDepthMin, "-", indicatorDepthMax, ", ")
-  subtitle <- paste0(subtitle, "Metric: ", indicatorMetric)
-  fileName <- gsub(":", "", paste0("Assessment_Indicator_Map_", indicatorCode, "_TC", ".png"))
-  
-  ggplot(wk) +
-    labs(title = title , subtitle = subtitle) +
-    geom_sf(aes(fill = TC_Class)) +
-    scale_fill_manual(name = "TC", values = C_Class_colors, limits = C_Class_limits, labels = C_Class_labels)
-  ggsave(file.path(outputPath, fileName), width = 12, height = 9, dpi = 300)
-  
-  # Spatial Confidence map (SC)
-  title <- paste0("Eutrophication Spatial Confidence ", indicatorYearMin, "-", indicatorYearMax)
-  subtitle <- paste0(indicatorName, " (", indicatorCode, ")", "\n")
-  subtitle <- paste0(subtitle, "Months: ", indicatorMonthMin, "-", indicatorMonthMax, ", ")
-  subtitle <- paste0(subtitle, "Depths: ", indicatorDepthMin, "-", indicatorDepthMax, ", ")
-  subtitle <- paste0(subtitle, "Metric: ", indicatorMetric)
-  fileName <- gsub(":", "", paste0("Assessment_Indicator_Map_", indicatorCode, "_SC", ".png"))
-  
-  ggplot(wk) +
-    labs(title = title , subtitle = subtitle) +
-    geom_sf(aes(fill = SC_Class)) +
-    scale_fill_manual(name = "SC", values = C_Class_colors, limits = C_Class_limits, labels = C_Class_labels)
-  ggsave(file.path(outputPath, fileName), width = 12, height = 9, dpi = 300)
-  
-  # Accuracy Confidence Class map (ACC)
-  title <- paste0("Eutrophication Accuracy Class Confidence ", indicatorYearMin, "-", indicatorYearMax)
-  subtitle <- paste0(indicatorName, " (", indicatorCode, ")", "\n")
-  subtitle <- paste0(subtitle, "Months: ", indicatorMonthMin, "-", indicatorMonthMax, ", ")
-  subtitle <- paste0(subtitle, "Depths: ", indicatorDepthMin, "-", indicatorDepthMax, ", ")
-  subtitle <- paste0(subtitle, "Metric: ", indicatorMetric)
-  fileName <- gsub(":", "", paste0("Assessment_Indicator_Map_", indicatorCode, "_ACC", ".png"))
-  
-  ggplot(wk) +
-    labs(title = title , subtitle = subtitle) +
-    geom_sf(aes(fill = ACC_Class)) +
-    scale_fill_manual(name = "ACC", values = C_Class_colors, limits = C_Class_limits, labels = C_Class_labels)
-  ggsave(file.path(outputPath, fileName), width = 12, height = 9, dpi = 300)
-  
-  # Confidence map (C)
-  title <- paste0("Eutrophication Confidence ", indicatorYearMin, "-", indicatorYearMax)
-  subtitle <- paste0(indicatorName, " (", indicatorCode, ")", "\n")
-  subtitle <- paste0(subtitle, "Months: ", indicatorMonthMin, "-", indicatorMonthMax, ", ")
-  subtitle <- paste0(subtitle, "Depths: ", indicatorDepthMin, "-", indicatorDepthMax, ", ")
-  subtitle <- paste0(subtitle, "Metric: ", indicatorMetric)
-  fileName <- gsub(":", "", paste0("Assessment_Indicator_Map_", indicatorCode, "_C", ".png"))
-  
-  ggplot(wk) +
-    labs(title = title , subtitle = subtitle) +
-    geom_sf(aes(fill = C_Class)) +
-    scale_fill_manual(name = "C", values = C_Class_colors, limits = C_Class_limits, labels = C_Class_labels)
-  ggsave(file.path(outputPath, fileName), width = 12, height = 9, dpi = 300)
-}
 
 # Create Annual Indicator bar charts
-for (i in 1:nrow(indicators[IndicatorID < 1000,])) {
-  indicatorID <- indicators[i, IndicatorID]
-  indicatorCode <- indicators[i, Code]
-  indicatorName <- indicators[i, Name]
-  indicatorUnit <- indicators[i, Units]
-  indicatorYearMin <- indicators[i, YearMin]
-  indicatorYearMax <- indicators[i, YearMax]
-  indicatorMonthMin <- indicators[i, MonthMin]
-  indicatorMonthMax <- indicators[i, MonthMax]
-  indicatorDepthMin <- indicators[i, DepthMin]
-  indicatorDepthMax <- indicators[i, DepthMax]
-  indicatorYearMin <- indicators[i, YearMin]
-  indicatorMetric <- indicators[i, Metric]
-  for (j in 1:nrow(units)) {
-    unitID <- as.data.table(units)[j, UnitID]
-    unitCode <- as.data.table(units)[j, Code]
-    unitName <- as.data.table(units)[j, Description]
-    
-    title <- paste0("Eutrophication State [ES, CI, N] and Threshold [ET] ", indicatorYearMin, "-", indicatorYearMax)
-    subtitle <- paste0(indicatorName, " (", indicatorCode, ")", " in ", unitName, " (", unitCode, ")", "\n")
-    subtitle <- paste0(subtitle, "Months: ", indicatorMonthMin, "-", indicatorMonthMax, ", ")
-    subtitle <- paste0(subtitle, "Depths: ", indicatorDepthMin, "-", indicatorDepthMax, ", ")
-    subtitle <- paste0(subtitle, "Metric: ", indicatorMetric, ", ")
-    subtitle <- paste0(subtitle, "Unit: ", indicatorUnit)
-    fileName <- gsub(":", "", paste0("Annual_Indicator_Bar_", indicatorCode, "_", unitCode, ".png"))
-    
-    wk <- wk3[IndicatorID == indicatorID & UnitID == unitID]
-    
-    if (nrow(wk) > 0) {
-      ggplot(wk, aes(x = factor(Period, levels = indicatorYearMin:indicatorYearMax), y = ES)) +
-        labs(title = title , subtitle = subtitle) +
-        geom_col() +
-        geom_text(aes(label = N), vjust = -0.25, hjust = -0.25) +
-        geom_errorbar(aes(ymin = ES - CI, ymax = ES + CI), width = .2) +
-        geom_hline(aes(yintercept = ET)) +
-        scale_x_discrete(NULL, factor(indicatorYearMin:indicatorYearMax), drop=FALSE) +
-        scale_y_continuous(NULL)
-      
-      ggsave(file.path(outputPath, fileName), width = 12, height = 9, dpi = 300)
-    }
-  }
-}
+## will be created with BHI viz functions
+## standardized to be used across all goals/indicators
 

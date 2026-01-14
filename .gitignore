@@ -9,6 +9,7 @@ analysis*/*
 data/*
 
 .Rproj.user
+.DS_Store
 
 Input/*
 Output/*
